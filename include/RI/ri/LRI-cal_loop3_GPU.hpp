@@ -2880,6 +2880,10 @@ void LRI<TA,Tcell,Ndim,Tdata>::cal_loop3_GPU(
 	} // end for label
 
 	LRI_Cal_Aux::destroy_Ds_result(Ds_result);
+    // Retire label-local asynchronous frees before returning to the caller.
+    // A temporary execution context previously provided this synchronization.
+    if(call_context)
+        GPU_Backend::sync(queue);
 	#ifdef __MKL_RI
 	mkl_set_num_threads(mkl_threads);
 	#endif
