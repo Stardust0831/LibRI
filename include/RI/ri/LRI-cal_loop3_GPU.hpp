@@ -13,6 +13,7 @@
 #include "LRI_Cal_Aux.h"
 #include "../global/Array_Operator.h"
 #include "../global/Map_Operator.h"
+#include "../global/MPI_Wrapper-func.h"
 #include "../global/Tensor_Multiply.h"
 
 #include "../global/gpu/GPU_Backend.h"
@@ -47,7 +48,7 @@ void LRI<TA,Tcell,Ndim,Tdata>::cal_loop3_GPU(
 	// Keep the cache for the base, no-op filter only.
 	const bool cacheable = typeid(*this->filter_atom) == typeid(Filter_Atom<TA, TAC>);
     // Every GPU call retains the same allocation context, independently of
-    // local filter/cache hits. Per-call execution-context creation stays collective.
+    // local filter/cache hits. Shape changes do not create MPI/GPU contexts.
     if(!this->gpu_lr_plan_cache)
         this->gpu_lr_plan_cache.reset(new Gpu_LR_Plan_Cache<TA, TC, Tdata>());
     Gpu_LR_Plan_Cache<TA, TC, Tdata> &cache = *this->gpu_lr_plan_cache;
@@ -82,7 +83,17 @@ void LRI<TA,Tcell,Ndim,Tdata>::cal_loop3_GPU(
 	std::shared_ptr<GPU_Backend::Context> call_context;
 	Resident *resident = nullptr;
 	if(!this->gpu_resident_options.enabled || this->gpu_resident_options.data_names.empty())
-		call_context.reset(new GPU_Backend::Context(this->mpi_comm));
+    {
+        // Cache state can differ between ranks after a local policy change.
+        int recreate_context = !cache.dimension_context || cache.dimension_communicator != this->mpi_comm;
+        MPI_Wrapper::mpi_allreduce(recreate_context, MPI_MAX, this->mpi_comm);
+        if(recreate_context)
+        {
+            cache.dimension_context.reset(new GPU_Backend::Context(this->mpi_comm));
+            cache.dimension_communicator = this->mpi_comm;
+        }
+        call_context = cache.dimension_context;
+    }
 	else
 	{
 		if(!this->gpu_resident_blocks)

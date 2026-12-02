@@ -168,14 +168,35 @@ void check_resident(T imaginary, bool gpu)
                 verify(copy, label, gpu, "changed copy after original reuse");
             }
 
-    auto original = make_lri(label, true, imaginary);
-    verify(original, label, gpu, "warm asymmetric owners");
-    std::unique_ptr<Lri<T>> rank_zero_copy;
-    if (RI::MPI_Wrapper::mpi_get_rank(MPI_COMM_WORLD) == 0)
-        rank_zero_copy.reset(new Lri<T>(original));
-    // Only rank 0 detaches. Constructing a new MPI/GPU context here would deadlock.
-    set_input(original, Input::a, 31, imaginary);
-    verify(original, label, gpu, "rank-dependent cache owner counts");
+    for(bool resident : {false, true})
+    {
+        auto original = make_lri(label, resident, imaginary);
+        verify(original, label, gpu, "warm asymmetric owners");
+        std::unique_ptr<Lri<T>> rank_zero_copy;
+        if (RI::MPI_Wrapper::mpi_get_rank(MPI_COMM_WORLD) == 0)
+            rank_zero_copy.reset(new Lri<T>(original));
+        // Only rank 0 detaches. Context reuse must not depend on owner counts.
+        set_input(original, Input::a, 31, imaginary);
+        verify(original, label, gpu, "rank-dependent cache owner counts");
+        for(const auto input : inputs(label))
+            set_input(original, input, 37, imaginary, 3);
+        verify(original, label, gpu, "shape change with asymmetric owners");
+#ifdef __GPU_RI
+        if(!resident)
+        {
+            // Changing an unused policy only on rank zero retires its plan cache.
+            // Every rank must still participate in execution-context recreation.
+            if(RI::MPI_Wrapper::mpi_get_rank(MPI_COMM_WORLD) == 0)
+            {
+                RI::GPU_Resident_Options local_options;
+                local_options.enabled = false;
+                local_options.data_names = {"unused"};
+                original.set_gpu_resident_options(local_options);
+            }
+            verify(original, label, gpu, "rank-local cache invalidation");
+        }
+#endif
+    }
 }
 
 int main(int argc, char** argv)
