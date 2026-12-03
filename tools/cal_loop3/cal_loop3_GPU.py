@@ -939,12 +939,14 @@ def content_prefix():
 		#include "LRI_Cal_Aux.h"
 		#include "../global/Array_Operator.h"
 		#include "../global/Map_Operator.h"
+		#include "../global/MPI_Wrapper-func.h"
 		#include "../global/Tensor_Multiply.h"
 
 		#include "../global/gpu/GPU_Backend.h"
 		#include "gpu/GPU_Data_Input.h"
 		#include "gpu/GPU_Data_Mul.h"
 		#include "gpu/GPU_Data_Tmp.h"
+		#include "gpu/GPU_LR_Batch_Plan.h"
 		#include "gpu/GPU_Data_Output.h"
 		#include "gpu/Dim.h"
 
@@ -978,8 +980,18 @@ def content_prefix():
 			mkl_set_num_threads(1);
 			#endif
 
-			GPU_Backend::Context gpu_context(this->mpi_comm);
-			GPU_Backend::Queue &queue = gpu_context.queue();
+			if(!this->gpu_lr_plan_cache)
+				this->gpu_lr_plan_cache.reset(new Gpu_LR_Plan_Cache<TA, TC, Tdata>());
+			auto &cache = *this->gpu_lr_plan_cache;
+			// Cache state can differ between ranks after a local policy change.
+			int recreate_context = !cache.dimension_context || cache.dimension_communicator != this->mpi_comm;
+			MPI_Wrapper::mpi_allreduce(recreate_context, MPI_MAX, this->mpi_comm);
+			if(recreate_context)
+			{
+				cache.dimension_context.reset(new GPU_Backend::Context(this->mpi_comm));
+				cache.dimension_communicator = this->mpi_comm;
+			}
+			GPU_Backend::Queue &queue = cache.dimension_context->queue();
 
 			for(const Label::ab_ab &label : labels)
 			{
@@ -1003,6 +1015,8 @@ def content_suffix():
 			} // end for label
 
 			LRI_Cal_Aux::destroy_Ds_result(Ds_result);
+			// Retire label-local asynchronous frees before returning to the caller.
+			GPU_Backend::sync(queue);
 			#ifdef __MKL_RI
 			mkl_set_num_threads(mkl_threads);
 			#endif
