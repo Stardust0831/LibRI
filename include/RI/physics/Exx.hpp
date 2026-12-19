@@ -353,9 +353,17 @@ void Exx<TA,Tcell,Ndim,Tdata>::cal_force(
 	assert(this->flag_finish.dCs);
 	assert(this->flag_finish.dVs);
 
+	for (std::size_t ipos=0; ipos<Npos; ++ipos)
+		cal_force_component(ipos, save_names_suffix);
+}
+
+template<typename TA, typename Tcell, std::size_t Ndim, typename Tdata>
+void Exx<TA,Tcell,Ndim,Tdata>::cal_force_component(
+	std::size_t ipos, const std::array<std::string,5>& save_names_suffix)
+{
+	if (ipos >= Npos) throw std::out_of_range("EXX force axis");
 	for(const Label::ab label : {Label::ab::a1b1, Label::ab::a1b2, Label::ab::a2b1, Label::ab::a2b2})
 		this->lri.data_ab_name[label] = "Ds_"+save_names_suffix[2];
-	for(std::size_t ipos=0; ipos<Npos; ++ipos)
 	{
 		std::map<TA,Tdata> force_ipos;
 
@@ -441,7 +449,7 @@ void Exx<TA,Tcell,Ndim,Tdata>::cal_force(
 				this->dHs[ipos][1].clear();
 		}
 		this->force[ipos] = this->post_2D.reduce_force(force_ipos);
-	} // end for(ipos)
+	}
 }
 
 

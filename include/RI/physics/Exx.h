@@ -84,6 +84,7 @@ public:
 
 	void cal_Hs(
 		const std::array<std::string,3> &save_names_suffix={"","",""});		// "Cs","Vs","Ds"
+	void cal_force_component(std::size_t ipos, const std::array<std::string,5>& suffix);
 	void cal_force(
 		const std::array<std::string,5> &save_names_suffix={"","","","",""});	// "Cs","Vs","Ds","dCs","dVs"
 	Tdata cal_stress_component(std::size_t ipos0, std::size_t ipos1,
