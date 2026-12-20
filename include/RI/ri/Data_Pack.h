@@ -23,6 +23,7 @@ struct Data_Pack
 
 	Map<TA, Map<TAC, Tensor<Tdata>>> Ds_ab;					// Ds_ab[A0][{A1,C1}]
 	std::vector<std::set<TA>> index_Ds_ab;								// index_Ds_ab[0]=A1
+	Map<TA, Map<TAC, Tensor<Tdata>>> shared_transpose;
 };
 
 

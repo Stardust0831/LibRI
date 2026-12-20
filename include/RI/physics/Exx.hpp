@@ -1,3 +1,6 @@
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 // ===================
 //  Author: Peize Lin
 //  date: 2022.06.02
@@ -100,11 +103,17 @@ void Exx<TA,Tcell,Ndim,Tdata>::set_Ds(
 		{Label::ab::a1b1, Label::ab::a1b2, Label::ab::a2b1, Label::ab::a2b2},
 		{{"threshold_filter", threshold}},
 		"Ds_"+save_name_suffix );
-	this->flag_finish.Ds = true;
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+    this->flag_finish.Ds = true;
 	this->flag_finish.Ds_delta = false;
 
 	//if()
 		this->post_2D.saves["Ds_"+save_name_suffix] = this->post_2D.set_tensors_map2(Ds);
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
 }
 template<typename TA, typename Tcell, std::size_t Ndim, typename Tdata>
 void Exx<TA,Tcell,Ndim,Tdata>::free_Ds(const std::string &save_name_suffix)
@@ -333,7 +342,7 @@ void Exx<TA,Tcell,Ndim,Tdata>::cal_Hs(
 		 Label::ab_ab::a0b0_a2b2},
 		this->Hs);
 
-	//if()
+    //if()
 		this->energy = this->post_2D.cal_energy(
 			this->post_2D.saves["Ds_"+save_names_suffix[2]],
 			this->post_2D.set_tensors_map2(this->Hs) );

@@ -58,10 +58,15 @@ Node_Shared::Statistics set_tensors_map2_node_shared(
             if (lri.filter_funcs.at(label)(tensor, threshold)) return true;
         return false;
     };
-    Map shared = Node_Shared::communicate(context, periodic, wanted, keep, stats);
+    Map transpose;
+    const bool coefficients = labels == std::vector<Label::ab>{Label::ab::a, Label::ab::b};
+    Map shared = Node_Shared::communicate(context, periodic, wanted, keep, stats,
+                                         coefficients ? &transpose : nullptr);
     stats.metadata_seconds += marker_seconds;
     const std::map<std::string, double> install{{"flag_period", 0}, {"flag_comm", 0}, {"flag_filter", 0}};
     lri.set_tensors_map2(shared, labels, install, name);
+    if (coefficients)
+        lri.data_pool.at(name == "default" ? Label_Tools::get_name(labels) : name).shared_transpose = std::move(transpose);
     return stats;
 }
 

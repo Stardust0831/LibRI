@@ -101,7 +101,8 @@ std::map<TA, std::map<TAC, Tensor<T>>> communicate(
     const std::map<TA, std::map<TAC, Tensor<T>>>& source,
     const std::set<std::pair<TA, TAC>>& wanted,
     const std::function<bool(const Tensor<T>&)>& keep,
-    Statistics& stats)
+    Statistics& stats,
+    std::map<TA, std::map<TAC, Tensor<T>>>* transpose = nullptr)
 {
     static_assert((std::is_same<T, float>::value || std::is_same<T, double>::value ||
                    std::is_same<T, std::complex<float>>::value ||
@@ -283,6 +284,26 @@ std::map<TA, std::map<TAC, Tensor<T>>> communicate(
     }
     stats.transfer_filter_seconds = seconds() - transfer_start;
     const double publish_start = seconds();
+    // Use the same writers and compact offsets as the screened blocks.
+    auto transposed = decltype(allocation){};
+    if (transpose)
+    {
+        for (const auto& entry : directory)
+            if (entry.second.shape.size() != 3)
+                throw std::invalid_argument("Expected a coefficient tensor");
+        transposed = context.allocate(checked_product(cursor, sizeof(T)), alignof(T));
+        for (const auto& entry : offsets)
+        {
+            const auto& block = directory.at(entry.first);
+            if (!block.count) continue;
+            const auto& dims = block.shape;
+            auto* src = static_cast<T*>(allocation.segments[context.local_rank()]) + entry.second;
+            auto* dst = static_cast<T*>(transposed.segments[context.local_rank()]) + entry.second;
+            for (std::size_t i = 0; i < dims[0]; ++i)
+                for (std::size_t j = 0; j < dims[1]; ++j)
+                    std::copy_n(src + (i*dims[1]+j)*dims[2], dims[2], dst + (j*dims[0]+i)*dims[2]);
+        }
+    }
     context.publish();
     Map result;
     for (int writer = 0; writer < context.local_size(); ++writer)
@@ -305,6 +326,13 @@ std::map<TA, std::map<TAC, Tensor<T>>> communicate(
             const Shape_Vector shape(block.shape);
             result[entry.first.first][entry.first.second] =
                 Tensor<T>::from_external(shape, allocation.owner, values, block.count);
+            if (transpose)
+            {
+                auto* base = static_cast<T*>(transposed.segments[writer]);
+                (*transpose)[entry.first.first][entry.first.second] = Tensor<T>::from_external(
+                    Shape_Vector{shape[1], shape[0], shape[2]}, transposed.owner,
+                    block.count ? base + entry.second : nullptr, block.count);
+            }
             stats.logical_bytes += bytes;
         }
     }

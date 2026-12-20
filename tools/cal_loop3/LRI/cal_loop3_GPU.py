@@ -227,6 +227,7 @@ def content_a01b01_a01b01(ab_ab, formulas):
 				}} // end for Aa01
 			}} // end omp parallel{end_first}
 
+			if (!fits(rDs_b)) return false;
 			rDs_b.upload(queue);
 			rDs_{a01b01[0]}.upload(queue);
 			rDs_{a01b01[1]}.upload(queue);
@@ -372,6 +373,7 @@ def content_a01b01_a01b2(ab_ab, formulas):
 				}} // end for Ab01
 			}} // end omp parallel{end_first}
 
+			if (!fits(rDs_b)) return false;
 			rDs_b.upload(queue);
 			rDs_{a01b2}.upload(queue);
 			rDs_mul.upload_1st(queue);
@@ -580,6 +582,7 @@ def content_a01b01_a2b01(ab_ab, formulas):
 			const std::vector<GPU_Backend::Int> rDs_tmp_segments_size = rDs_tmp.upload(memory_limit, queue);
 			rDs_output.upload(queue);
 			rDs_mul.upload_2nd(queue);
+			if (!fits(rDs_b)) return false;
 			rDs_b.upload(queue);
 			rDs_{a01b01}.upload(queue);
 
@@ -726,6 +729,7 @@ def content_a01b01_a2b2(ab_ab, formulas):
 				}} // end for Aa01
 			}} // end omp parallel{end_second}
 
+			if (!fits(rDs_b)) return false;
 			rDs_b.upload(queue);
 			rDs_{a01b01}.upload(queue);
 			rDs_mul.upload_2nd(queue);
@@ -819,6 +823,7 @@ def content_a01b2_a2b01(ab_ab, formulas):
 				}} // end for Ab01
 			}} // end omp parallel
 
+			if (!fits(rDs_b)) return false;
 			rDs_b.upload(queue);
 			rDs_{a01b2}.upload(queue);
 			rDs_mul_1.upload_1st(queue);
@@ -942,6 +947,7 @@ def content_prefix():
 		#ifdef __GPU_RI
 
 		#include "GPU_Loop3.h"
+		#include <cstdlib>
 		#ifdef __MKL_RI
 		#include <mkl_service.h>
 		#endif
@@ -955,7 +961,7 @@ def content_prefix():
 			const Engine &lri, const TC &period, const Tools &tools,
 			const std::vector<Label::ab_ab> &labels, Matrix_Map &Ds_result, Tdata fac_add_Ds)
 		{
-			const bool cacheable = prepare_layouts(lri, period);
+			const bool layouts = prepare_layouts(lri, period);
 			constexpr std::size_t memory_limit = std::size_t(1)*1024*1024*1024;
 			const Data_Pack_Wrapper<TA,TAC,Tdata,Map> data_wrapper(lri.data_pool, lri.data_ab_name);
 			Matrix_Map Ds_a_transpose, Ds_b_transpose;
@@ -994,6 +1000,25 @@ def content_prefix():
 				const std::vector<TAC> list_Ab01_Db = LRI_Cal_Aux::filter_list_map( lri.parallel->list_A[Label_Tools::to_Aab_Aab(label)].b01, data_wrapper(Label::ab::b).Ds_ab );
 				const std::vector<TAC> list_Aa2_Da  = LRI_Cal_Aux::filter_list_set( lri.parallel->list_A[Label_Tools::to_Aab_Aab(label)].a2,  data_wrapper(Label::ab::a).index_Ds_ab[0] );
 				const std::vector<TAC> list_Ab2_Db  = LRI_Cal_Aux::filter_list_set( lri.parallel->list_A[Label_Tools::to_Aab_Aab(label)].b2,  data_wrapper(Label::ab::b).index_Ds_ab[0] );
+				const bool bounded = options.enabled && (label == Label::ab_ab::a0b0_a1b1 ||
+					label == Label::ab_ab::a0b0_a1b2 || label == Label::ab_ab::a0b0_a2b1 ||
+					label == Label::ab_ab::a0b0_a2b2);
+				const bool cacheable = layouts && !bounded;
+				const char *env = bounded ? std::getenv("LIBRI_B_PACK_MIB") : nullptr;
+				const auto mib = env ? std::stoul(env) : 3072UL;
+				if (!mib || mib > (SIZE_MAX >> 20)) throw std::invalid_argument("LIBRI_B_PACK_MIB");
+				const auto limit = std::size_t(mib) << 20;
+				const auto fits = [&](auto& input)
+				{
+					if (!bounded) return true;
+					input.prepare_layout();
+					std::size_t bytes = 0;
+					for (auto n : input.slot_sizes()) bytes += n * sizeof(Tdata);
+					return bytes <= limit;
+				};
+				const auto attempt = [&](const std::vector<TA>& list_Aa01_Da,
+					const std::vector<TAC>& list_Ab01_Db, const std::vector<TAC>& list_Ab2_Db) -> bool
+				{
 				switch(label)
 				{
 		"""
@@ -1007,6 +1032,40 @@ def content_suffix():
 					default:
 						throw std::invalid_argument(std::string(__FILE__)+std::to_string(__LINE__));
 				} // end switch(label)
+				return true;
+				};
+				// Destroy rejected layouts before retrying. No download has happened yet.
+				const auto run_batch = [&](auto&& self, const std::vector<TA>& a,
+					const std::vector<TAC>& b, const std::vector<TAC>& c) -> void
+				{
+					if (attempt(a,b,c)) return;
+					if (a.size() > 1)
+					{
+						const auto mid = a.begin()+a.size()/2;
+						self(self, {a.begin(),mid}, b,c);
+						self(self, {mid,a.end()}, b,c);
+					}
+					else if (b.size() > 1)
+					{
+						const auto mid = b.begin()+b.size()/2;
+						self(self,a,{b.begin(),mid},c);
+						self(self,a,{mid,b.end()},c);
+					}
+					else if (c.size() > 1)
+					{
+						const auto mid = c.begin()+c.size()/2;
+						self(self,a,b,{c.begin(),mid});
+						self(self,a,b,{mid,c.end()});
+					}
+					else throw std::length_error("Single B block exceeds LIBRI_B_PACK_MIB");
+				};
+				if (!bounded) attempt(list_Aa01_Da,list_Ab01_Db,list_Ab2_Db);
+				else for (std::size_t i=0; i<list_Aa01_Da.size(); i+=2)
+				{
+					const auto first = list_Aa01_Da.begin()+i;
+					const auto last = list_Aa01_Da.begin()+std::min(i+2,list_Aa01_Da.size());
+					run_batch(run_batch, {first,last}, list_Ab01_Db,list_Ab2_Db);
+				}
 			} // end for label
 
 			LRI_Cal_Aux::destroy_Ds_result(Ds_result);

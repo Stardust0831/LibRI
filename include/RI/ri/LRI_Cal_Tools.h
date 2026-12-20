@@ -33,7 +33,11 @@ public:
 		for(const auto &name : data_ab_name)
 		{
 			if(!name.second.empty())
-				this->Ds_ab_ptr[name.first] = &data_pool.at(name.second).Ds_ab;
+            {
+                const auto& pack = data_pool.at(name.second);
+                this->Ds_ab_ptr[name.first] = &pack.Ds_ab;
+                if (!pack.shared_transpose.empty()) transposes[name.first] = &pack.shared_transpose;
+            }
 		}
 	}
 
@@ -53,6 +57,11 @@ public:
 	std::tuple<Map<TA,Map<TAC,Tensor<Tdata>>>, Map<TA,Map<TAC,Tensor<Tdata>>>>
 	cal_Ds_transpose(const std::vector<Label::ab_ab> &labels) const
 	{
+        const auto transpose = [this](Label::ab label) {
+            const auto it = transposes.find(label);
+            if (it != transposes.end()) return *it->second;
+            return LRI_Cal_Aux::cal_Ds_transpose(*Ds_ab_ptr.at(label));
+        };
 		const bool flag_D_a_transpose = [&labels]() -> bool
 		{
 			for(const Label::ab_ab &label : labels)
@@ -90,25 +99,25 @@ public:
 		if(flag_D_a_transpose && flag_D_b_transpose && (this->Ds_ab_ptr.at(Label::ab::a)==this->Ds_ab_ptr.at(Label::ab::b)) )
 		{
 			const Map<TA,Map<TAC,Tensor<Tdata>>> Ds_a_transpose
-				= LRI_Cal_Aux::cal_Ds_transpose( *this->Ds_ab_ptr.at(Label::ab::a) );
+				= transpose(Label::ab::a);
 			return std::make_tuple(Ds_a_transpose, Ds_a_transpose);
 		}
 		else
 		{
 			const Map<TA,Map<TAC,Tensor<Tdata>>> Ds_a_transpose
 				= flag_D_a_transpose
-				? LRI_Cal_Aux::cal_Ds_transpose( *this->Ds_ab_ptr.at(Label::ab::a) )
+				? transpose(Label::ab::a)
 				: Map<TA,Map<TAC,Tensor<Tdata>>>{};
 			const Map<TA,Map<TAC,Tensor<Tdata>>> Ds_b_transpose
 				= flag_D_b_transpose
-				? LRI_Cal_Aux::cal_Ds_transpose( *this->Ds_ab_ptr.at(Label::ab::b) )
+				? transpose(Label::ab::b)
 				: Map<TA,Map<TAC,Tensor<Tdata>>>{};
 			return std::make_tuple(Ds_a_transpose, Ds_b_transpose);
 		}
 	}
 
 public:		// private:
-	std::unordered_map<Label::ab, const Map<TA,Map<TAC,Tensor<Tdata>>>*> Ds_ab_ptr;
+	std::unordered_map<Label::ab, const Map<TA,Map<TAC,Tensor<Tdata>>>*> Ds_ab_ptr, transposes;
 };
 
 template<typename TA, typename TC, typename Tdata, template<class...> class Map>
